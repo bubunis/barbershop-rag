@@ -1,0 +1,123 @@
+# Checks that run on your own machine, before anything reaches GitHub.
+#
+# Set up once, after `uv sync`:
+#   uv run pre-commit install
+#
+# From then on:
+#   git commit -> lint, format, security scan, secret scan on the changed files
+#   git push   -> the same checks, plus unit tests, dependency audit and a
+#                 secret scan of the whole git history. A failure stops the push.
+#
+# Run everything by hand:
+#   uv run pre-commit run --all-files --hook-stage pre-push
+# GitHub Actions runs exactly that command, so if it passes here, it passes there.
+
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  # Basic file hygiene.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        exclude: ^uv\.lock$ # big on purpose: it holds a hash for every package file
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  # Python linter (finds bugs and style problems) and formatter.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  # SAST for Python: looks for insecure code (shell injection, unsafe pickle, ...).
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.9.4
+    hooks:
+      - id: bandit
+        args: ["-c", "pyproject.toml"]
+        additional_dependencies: ["bandit[toml]"]
+
+  # Secret scanning: stops API keys and passwords from being committed.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      # On commit: scan only what you are committing.
+      - id: gitleaks
+        stages: [pre-commit]
+      # On push (and in CI): scan the whole git history.
+      - id: gitleaks
+        name: gitleaks (whole git history)
+        entry: gitleaks git --redact --verbose
+        stages: [pre-push]
+
+  # GitHub workflow files: actionlint finds mistakes (and runs shellcheck
+  # on the shell scripts inside them), zizmor finds security problems.
+  - repo: https://github.com/Mateusz-Grzelinski/actionlint-py
+    rev: v1.7.12.25
+    hooks:
+      - id: actionlint
+        additional_dependencies: [shellcheck-py]
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+
+  # Dockerfile best practices.
+  - repo: https://github.com/AleksaC/hadolint-py
+    rev: v2.16.1
+    hooks:
+      - id: hadolint
+
+  # uv.lock must match pyproject.toml. Fails if someone edited one without the other.
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.15
+    hooks:
+      - id: uv-lock
+
+  # Lint shell scripts (scripts/).
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  # Known vulnerabilities in every package pinned in uv.lock (on push).
+  - repo: local
+    hooks:
+      - id: pip-audit
+        name: pip-audit (every package in uv.lock)
+        entry: scripts/audit-dependencies.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+        args:
+          # Ignored on purpose, each one checked by hand. Look again when a fix ships.
+          # chromadb: these only affect Chroma running as an HTTP server.
+          # This app runs Chroma inside the Python process, with no server.
+          - "--ignore-vuln=CVE-2026-45829"
+          - "--ignore-vuln=CVE-2026-45833"
+          - "--ignore-vuln=CVE-2026-45831"
+          - "--ignore-vuln=CVE-2026-45830"
+          # orjson (used inside chromadb): these need JSON from an attacker.
+          # This app only reads its own CSV file.
+          - "--ignore-vuln=CVE-2026-111186"
+          - "--ignore-vuln=CVE-2026-111189"
+          - "--ignore-vuln=CVE-2026-111182"
+          - "--ignore-vuln=CVE-2026-120506"
+
+  # Unit tests (on push). uv runs them with the locked packages, no venv to activate.
+  - repo: local
+    hooks:
+      - id: unit-tests
+        name: unit tests
+        entry: uv run --locked pytest -q -m "not ollama"
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

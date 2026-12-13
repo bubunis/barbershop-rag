@@ -1,0 +1,45 @@
+[project]
+name = "barbershop-rag"
+version = "0.1.0"
+description = "Local AI agent with RAG over dummy barber shop reviews from the Netherlands"
+requires-python = ">=3.12"
+# The exact versions of these, and of everything they need, are pinned in uv.lock.
+dependencies = [
+    "langchain-core>=1.9.4",
+    "langchain-ollama>=1.2.0",
+    "langchain-chroma>=1.2.0",
+]
+
+[dependency-groups]
+# Development only: tests and the git hooks. Not installed in the Docker image.
+dev = [
+    "pytest>=9.2.0",
+    "pre-commit>=4.7.0",
+]
+
+[tool.uv]
+# This is an app, not a library, so uv doesn't need to build or install it.
+package = false
+
+# Settings for the tools that check this project.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/W: style errors, F: real bugs (unused names, undefined names),
+# I: import order, B: likely bugs, UP: modern Python syntax,
+# SIM: simpler code, N: naming conventions
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "N"]
+
+[tool.bandit]
+# Tests use assert on purpose, so Bandit (security scanner) skips them.
+exclude_dirs = ["tests", ".venv"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "ollama: needs Ollama running with the models pulled (skipped otherwise)",
+]

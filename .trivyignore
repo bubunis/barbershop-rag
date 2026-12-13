@@ -1,0 +1,16 @@
+# Vulnerabilities Trivy should not fail on. Same list and same reasons as the
+# pip-audit hook in .pre-commit-config.yaml. Look again when a fix ships.
+
+# chromadb: only affects Chroma running as an HTTP server.
+# This app runs Chroma inside the Python process, with no server.
+CVE-2026-45829
+CVE-2026-45833
+CVE-2026-45831
+CVE-2026-45830
+
+# orjson (used inside chromadb): needs JSON from an attacker.
+# This app only reads its own CSV file.
+CVE-2026-111186
+CVE-2026-111189
+CVE-2026-111182
+CVE-2026-120506

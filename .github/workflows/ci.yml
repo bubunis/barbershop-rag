@@ -1,0 +1,143 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+# By default the workflow can only read the repository.
+# A job that needs more asks for it itself (see the docker job).
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to a full commit SHA (the comment shows the version),
+# so nobody can change the code we run by moving a tag. Dependabot updates them.
+
+jobs:
+  # 1. The same checks as the pre-push git hook: Ruff, Bandit, gitleaks,
+  #    actionlint, zizmor, hadolint, pip-audit and the unit tests.
+  checks:
+    name: Lint, SAST and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, so gitleaks can scan every commit
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+
+      # Installs Python 3.12 (from .python-version) and the exact versions in uv.lock.
+      # --locked fails if uv.lock doesn't match pyproject.toml.
+      - name: Install Python and the packages
+        run: uv sync --locked
+
+      - name: Run all pre-push checks
+        env:
+          # Read-only token. With it, zizmor also checks the pinned actions
+          # online (known vulnerable versions, commits that aren't really theirs).
+          GH_TOKEN: ${{ github.token }}
+        run: uv run pre-commit run --all-files --hook-stage pre-push --show-diff-on-failure
+
+  # 2. End-to-end tests with the real models, on the runner's CPU.
+  #    Ollama runs as a service container from a pinned image,
+  #    instead of piping an install script into sh.
+  ollama-tests:
+    name: Tests with Ollama
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LLM_MODEL: llama3.2:1b # smaller than llama3.2 (3b), fine for CI
+      EMBED_MODEL: mxbai-embed-large
+    services:
+      ollama:
+        image: ollama/ollama:0.40.22
+        ports:
+          - 11434:11434
+        options: >-
+          --health-cmd "ollama list"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+
+      # Installs Python 3.12 (from .python-version) and the exact versions in uv.lock.
+      # --locked fails if uv.lock doesn't match pyproject.toml.
+      - name: Install Python and the packages
+        run: uv sync --locked
+
+      # curl -f fails this step if Ollama isn't answering,
+      # so the tests below can't be skipped by accident.
+      - name: Download the models
+        run: |
+          curl -sSf http://localhost:11434/api/pull -d "{\"model\": \"$LLM_MODEL\", \"stream\": false}"
+          curl -sSf http://localhost:11434/api/pull -d "{\"model\": \"$EMBED_MODEL\", \"stream\": false}"
+
+      - name: Run tests with Ollama
+        run: uv run pytest -v -m ollama
+
+  # 3. Build the Docker image and scan it with Trivy on every run.
+  #    Push it to ghcr.io only from the main branch, after every check passed.
+  docker:
+    name: Docker image (Trivy scan, ghcr.io)
+    needs: ollama-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # needed to push to ghcr.io
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t barbershop-rag:ci .
+
+      # Fails on HIGH or CRITICAL vulnerabilities that have a fix available.
+      - name: Scan the image with Trivy
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD/.trivyignore:/.trivyignore:ro" \
+            aquasec/trivy:0.77.0 image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --ignorefile /.trivyignore \
+            --exit-code 1 \
+            barbershop-rag:ci
+
+      - name: Push the image to ghcr.io
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="${IMAGE,,}" # registry names must be lowercase
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag barbershop-rag:ci "$IMAGE:latest"
+          docker tag barbershop-rag:ci "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:sha-$GITHUB_SHA"

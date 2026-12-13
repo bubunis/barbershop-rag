@@ -1,0 +1,27 @@
+# Dependabot opens a pull request when a newer version of something we use comes out.
+# The pull request runs the full CI pipeline before you merge it.
+# cooldown: wait 7 days after a release, so a bad or hijacked release
+# is usually caught by others before it reaches this project.
+
+version: 2
+updates:
+  - package-ecosystem: uv # pyproject.toml and uv.lock
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions # the pinned actions in .github/workflows
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker # the uv and Python images in the Dockerfile
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
