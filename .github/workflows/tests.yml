@@ -1,0 +1,60 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+jobs:
+  # Fast tests. No Ollama needed: they use fake embeddings and a fake LLM.
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: pytest -v -m "not ollama"
+
+  # Slower tests with the real models, running on the GitHub runner's CPU.
+  ollama-tests:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    env:
+      # The 1b model is smaller and faster than llama3.2 (3b), which suits CI.
+      LLM_MODEL: llama3.2:1b
+      EMBED_MODEL: mxbai-embed-large
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          # The installer normally starts Ollama as a service. Start it by hand if it didn't.
+          curl -sf http://localhost:11434 || (ollama serve > ollama.log 2>&1 &)
+          # Wait up to 30 seconds for Ollama to answer, then fail the step if it still doesn't.
+          for i in $(seq 1 30); do curl -sf http://localhost:11434 && break; sleep 1; done
+          curl -sf http://localhost:11434
+
+      - name: Download the models
+        run: |
+          ollama pull "$LLM_MODEL"
+          ollama pull "$EMBED_MODEL"
+
+      - name: Run tests with Ollama
+        run: pytest -v -m ollama
