@@ -1,9 +1,6 @@
 # Barber shop finder: a local AI agent with RAG
 
 Ask questions about barber shops across the Netherlands and get answers from an LLM that runs on your own Mac. Nothing is sent to an online AI service.
-
-This project follows the same idea as [techwithtim/LocalAIAgentWithRAG](https://github.com/techwithtim/LocalAIAgentWithRAG), which answers questions about a pizza restaurant. Here the data is 60 reviews of barber shops in all 12 Dutch provinces.
-
 The data is made up. Every shop, review and price in `data/barbershop_reviews.csv` is dummy data. If a name matches a real shop, that's a coincidence.
 
 ## How it works
