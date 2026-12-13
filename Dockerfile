@@ -5,7 +5,7 @@
 # The official uv image, only used while building (uv itself isn't in the final image).
 FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
 
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # Don't write .pyc files, and show output straight away.
 # uv must use this image's Python instead of downloading its own.
