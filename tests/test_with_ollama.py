@@ -5,6 +5,7 @@ they are skipped, so plain `pytest` still passes on a machine without it.
 GitHub Actions installs Ollama and runs them in the "ollama-tests" job.
 """
 
+import os
 import urllib.request
 
 import pytest
@@ -13,7 +14,8 @@ from langchain_ollama import OllamaLLM
 from main import LLM_MODEL, answer_question, build_chain
 from vector import get_retriever
 
-OLLAMA_URL = "http://localhost:11434"
+# Ollama's own client reads OLLAMA_HOST too, so the tests and the app agree.
+OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 
 
 def ollama_is_running():
