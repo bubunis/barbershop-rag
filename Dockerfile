@@ -14,6 +14,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy
 
+# Install Debian's security fixes. The python image on Docker Hub can be a few
+# days behind them, and the Trivy scan in CI fails on fixed HIGH or CRITICAL issues.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Install the exact versions from uv.lock, without the dev tools (pytest, pre-commit).
