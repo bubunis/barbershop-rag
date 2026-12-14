@@ -23,15 +23,6 @@ Chroma search  ->  5 matching reviews
 prompt (reviews + question)  ->  llama3.2  ->  answer
 ```
 
-Differences from the original project:
-
-- Barber shops across the Netherlands instead of one pizza restaurant
-- The code is split into small functions so each part can be tested
-- Python's built-in `csv` module replaces pandas
-- The database gets filled when it is empty, not when the folder is missing, so a first run that crashes halfway doesn't leave an empty database behind
-- Model names can be changed with environment variables
-- Tests, linters, security scans and a Docker image, all checked before code reaches GitHub
-
 ## Set up on a Mac
 
 1. Install Ollama. Download it from [ollama.com/download](https://ollama.com/download), or use Homebrew:
