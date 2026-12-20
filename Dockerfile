@@ -28,7 +28,7 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --no-cache
 
-COPY reviews.py vector.py main.py ./
+COPY reviews.py vector.py mcp_server.py mcp_client.py main.py ./
 COPY data/ data/
 
 # Run as a normal user, not root. The user owns /app so it can create chroma_db/,

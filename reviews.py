@@ -22,7 +22,7 @@ def load_reviews(csv_path=CSV_PATH):
 
 def review_to_document(row, row_number):
     """Turn one CSV row into one Document."""
-    # We put the shop, city and province in the text as well as the review.
+    # put the shop, city and province in the text as well as the review.
     # That way a question like "good fade in Zwolle?" also matches on the city.
     text = (
         f"{row['shop_name']} in {row['city']} ({row['province']}). "

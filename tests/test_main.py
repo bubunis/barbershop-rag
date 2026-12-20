@@ -1,56 +1,73 @@
-"""Tests for main.py, without Ollama.
+"""Tests for main.py: the agent uses the MCP server's tools, without Ollama.
 
-We swap the real retriever and the real LLM for small fakes, so these tests
-run in a second and give the same result every time.
+A fake chat model stands in for llama3.2. It first asks for a tool call and
+then gives a fixed answer. That way we can check that the tool call really
+went to the MCP server and that its result came back to the agent.
 """
 
-from langchain_core.documents import Document
-from langchain_core.language_models import FakeListLLM
-from langchain_core.runnables import RunnableLambda
+import asyncio
 
-from main import PROMPT, answer_question, build_chain, format_reviews
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from mcp import Client
 
-REVIEW_A = Document(page_content="Barbier A in Delft. Great fade.")
-REVIEW_B = Document(page_content="Barbier B in Leiden. Long wait.")
+import mcp_server
+from main import SYSTEM_PROMPT, answer_question, build_agent
+from mcp_client import load_tools
 
-
-class FakeRetriever:
-    """Pretends to search, but always returns the reviews we gave it."""
-
-    def __init__(self, documents):
-        self.documents = documents
-
-    def invoke(self, question):
-        return self.documents
+FINAL_ANSWER = "Try Barbier Hofkwartier in Den Haag."
 
 
-def test_format_reviews_puts_each_review_on_its_own_line():
-    text = format_reviews([REVIEW_A, REVIEW_B])
-    assert text == "- Barbier A in Delft. Great fade.\n- Barbier B in Leiden. Long wait."
+class FakeChatModel(GenericFakeChatModel):
+    """Plays back the messages we give it. It accepts the tools but doesn't look at them."""
+
+    def bind_tools(self, tools, **kwargs):
+        return self
 
 
-def test_format_reviews_with_no_reviews_is_empty():
-    assert format_reviews([]) == ""
+def fake_llm():
+    return FakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[{"name": "list_shops", "args": {"city": "Den Haag"}, "id": "1"}],
+                ),
+                AIMessage(content=FINAL_ANSWER),
+            ]
+        )
+    )
 
 
-def test_prompt_contains_the_reviews_and_the_question():
-    text = PROMPT.format(reviews="- some review", question="Any barber in Goes?")
-    assert "- some review" in text
-    assert "Any barber in Goes?" in text
+def run_agent(question):
+    """Build the agent with the MCP server's tools and the fake LLM, and ask one question."""
+
+    async def run():
+        async with Client(mcp_server.server) as client:
+            agent = build_agent(fake_llm(), await load_tools(client))
+            full_result = await agent.ainvoke({"messages": [{"role": "user", "content": question}]})
+            return full_result["messages"]
+
+    return asyncio.run(run())
 
 
-def test_answer_comes_from_the_llm():
-    fake_llm = FakeListLLM(responses=["Go to Barbier A in Delft."])
-    chain = build_chain(fake_llm)
-    answer = answer_question("Where for a fade?", FakeRetriever([REVIEW_A]), chain)
-    assert answer == "Go to Barbier A in Delft."
+def test_agent_calls_the_mcp_tool_and_gets_the_result():
+    messages = run_agent("Which barber in Den Haag is best?")
+    tool_messages = [message for message in messages if isinstance(message, ToolMessage)]
+    assert len(tool_messages) == 1
+    assert tool_messages[0].name == "list_shops"
+    assert "Barbier Hofkwartier" in tool_messages[0].content  # data from the MCP server
 
 
-def test_llm_receives_the_found_reviews():
-    # This fake LLM answers with the prompt it got, so we can read what it was sent.
-    echo_llm = RunnableLambda(lambda prompt: prompt.to_string())
-    chain = build_chain(echo_llm)
-    prompt_sent = answer_question("Where for a fade?", FakeRetriever([REVIEW_A, REVIEW_B]), chain)
-    assert "Barbier A in Delft" in prompt_sent
-    assert "Barbier B in Leiden" in prompt_sent
-    assert "Where for a fade?" in prompt_sent
+def test_answer_question_returns_the_final_answer():
+    async def ask():
+        async with Client(mcp_server.server) as client:
+            agent = build_agent(fake_llm(), await load_tools(client))
+            return await answer_question(agent, "Which barber in Den Haag is best?")
+
+    assert asyncio.run(ask()) == FINAL_ANSWER
+
+
+def test_system_prompt_tells_the_llm_about_both_tools():
+    assert "list_shops" in SYSTEM_PROMPT
+    assert "search_reviews" in SYSTEM_PROMPT
