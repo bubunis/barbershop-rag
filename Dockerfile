@@ -3,7 +3,7 @@
 # container) and point the app at it with the OLLAMA_HOST variable.
 
 # The official uv image, only used while building (uv itself isn't in the final image).
-FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.12-slim
 
