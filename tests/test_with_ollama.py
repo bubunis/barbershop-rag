@@ -5,13 +5,16 @@ they are skipped, so plain `pytest` still passes on a machine without it.
 GitHub Actions installs Ollama and runs them in the "ollama-tests" job.
 """
 
+import asyncio
 import os
 import urllib.request
 
 import pytest
-from langchain_ollama import OllamaLLM
+from langchain_ollama import ChatOllama
+from mcp import Client
 
-from main import LLM_MODEL, answer_question, build_chain
+from main import LLM_MODEL, answer_question, build_agent
+from mcp_client import load_tools, server_parameters
 from vector import get_retriever
 
 # Ollama's own client reads OLLAMA_HOST too, so the tests and the app agree.
@@ -51,9 +54,15 @@ def test_search_finds_kids_haircuts(retriever):
     assert "Kids cut" in services
 
 
-def test_llm_writes_an_answer(retriever):
+def test_agent_answers_through_the_mcp_server():
+    # The full setup: real LLM, MCP server as a subprocess, real embeddings.
     # temperature=0 makes the answer less random. num_predict caps the length.
-    llm = OllamaLLM(model=LLM_MODEL, temperature=0, num_predict=150)
-    chain = build_chain(llm)
-    answer = answer_question("Which barber in Zwolle is good with curly hair?", retriever, chain)
-    assert answer.strip() != ""
+    async def ask():
+        async with Client(server_parameters()) as client:
+            llm = ChatOllama(model=LLM_MODEL, temperature=0, num_predict=200)
+            agent = build_agent(llm, await load_tools(client))
+            return await answer_question(
+                agent, "Which barber shops in Zwolle have the best rating?"
+            )
+
+    assert asyncio.run(ask()).strip() != ""

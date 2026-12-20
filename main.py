@@ -1,73 +1,65 @@
-"""Step 3: ask questions about barber shops and get answers from a local LLM.
+"""Step 5: the agent. It answers questions about barber shops with a local LLM.
 
-For every question:
-1. the retriever finds the 5 reviews that are closest to the question
-2. we put those reviews and the question into a prompt
-3. the LLM (llama3.2 through Ollama) writes the answer
+The agent doesn't read the reviews itself. It starts the MCP server
+(mcp_server.py) and uses that server's tools. For every question:
+1. the LLM (llama3.2 through Ollama) decides which tool to call, and with what input
+2. the tool runs on the MCP server and sends back its result
+3. the LLM reads the result and writes the answer (or calls another tool first)
 
-Run it with:  python main.py
+Run it with:  uv run main.py
 """
 
+import asyncio
 import os
 
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_ollama import OllamaLLM
+from langchain.agents import create_agent
+from langchain_ollama import ChatOllama
+from mcp import Client
 
-from vector import get_retriever
+from mcp_client import load_tools, server_parameters
 
 # Pick another LLM with an environment variable, for example:
-#   LLM_MODEL=llama3.2:1b python main.py
+#   LLM_MODEL=llama3.2:1b uv run main.py
+# The model must support tool calling (llama3.2 does).
 LLM_MODEL = os.getenv("LLM_MODEL", "llama3.2")
 
-TEMPLATE = """You help people find a good barber shop in the Netherlands.
-Answer the question using only the reviews below.
+SYSTEM_PROMPT = """You help people find a good barber shop in the Netherlands.
+Always use the tools to look up shops and reviews, and answer only from what they return.
+Use list_shops for ratings and for shops in a city or province.
+Use search_reviews for questions about services, prices, opening times or experiences.
 When you recommend a shop, give its name and city.
-If the reviews don't answer the question, say that you don't know.
-
-Reviews:
-{reviews}
-
-Question: {question}
-"""
-
-PROMPT = ChatPromptTemplate.from_template(TEMPLATE)
+If the tools don't answer the question, say that you don't know."""
 
 
-def format_reviews(documents):
-    """Turn the found reviews into plain text, one review per line."""
-    lines = []
-    for document in documents:
-        lines.append("- " + document.page_content)
-    return "\n".join(lines)
+def build_agent(llm, tools):
+    """Create an agent that can call the tools while it works out an answer."""
+    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
 
 
-def build_chain(llm):
-    """Connect the prompt to the LLM. The | sign means: send the output on to the next step."""
-    return PROMPT | llm
+async def answer_question(agent, question):
+    """Run the agent on one question and return its final answer."""
+    result = await agent.ainvoke({"messages": [{"role": "user", "content": question}]})
+    return result["messages"][-1].content
 
 
-def answer_question(question, retriever, chain):
-    """Find matching reviews, then let the LLM answer using those reviews."""
-    documents = retriever.invoke(question)
-    reviews_text = format_reviews(documents)
-    return chain.invoke({"reviews": reviews_text, "question": question})
+async def main():
+    print("Starting the MCP server and loading the reviews (the first run takes a minute)...")
+    async with Client(server_parameters()) as client:
+        tools = await load_tools(client)
+        agent = build_agent(ChatOllama(model=LLM_MODEL), tools)
 
-
-def main():
-    print("Loading the reviews (the first run takes a minute)...")
-    retriever = get_retriever()
-    chain = build_chain(OllamaLLM(model=LLM_MODEL))
-
-    print("Ask anything about barber shops in the Netherlands. Type q to quit.")
-    while True:
-        question = input("\nYour question: ").strip()
-        if question.lower() == "q":
-            break
-        if question == "":
-            continue
-        print()
-        print(answer_question(question, retriever, chain))
+        print("Ask anything about barber shops in the Netherlands. Type q to quit.")
+        while True:
+            # input() waits for typing. Running it in a thread keeps the
+            # connection to the MCP server working in the meantime.
+            question = (await asyncio.to_thread(input, "\nYour question: ")).strip()
+            if question.lower() == "q":
+                break
+            if question == "":
+                continue
+            print()
+            print(await answer_question(agent, question))
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

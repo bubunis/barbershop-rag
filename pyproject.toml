@@ -8,6 +8,8 @@ dependencies = [
     "langchain-core>=1.9.4",
     "langchain-ollama>=1.2.0",
     "langchain-chroma>=1.2.0",
+    "mcp>=2.4.0",
+    "langchain>=1.7.0",
 ]
 
 [dependency-groups]
